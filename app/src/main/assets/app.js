@@ -282,6 +282,10 @@ function loadEditor() {
         });
         const transferFocus = document.activeElement === $("fallback");
         editor = monaco.editor.create($("monaco"), {model:null,theme:"codex-night",fontSize:state.font,minimap:{enabled:false},wordWrap:"on",automaticLayout:true,scrollBeyondLastLine:false,lineNumbersMinChars:3,quickSuggestions:false});
+        editor.onDidLayoutChange(() => {
+            const position = editor.getPosition();
+            if (position && editor.hasTextFocus()) editor.revealPositionInCenterIfOutsideViewport(position);
+        });
         editor.onDidChangeModelContent(() => {
             if (route === "Editor" && filename) {
                 project().files[filename] = editor.getValue();
@@ -614,18 +618,80 @@ dialog.addEventListener("submit",event=>{
 });
 $("composer").onsubmit=event=>{event.preventDefault();submit();};
 $("prompt").value=state.draft||"";
+let promptFrame = 0;
+let viewportFrame = 0;
+let visibleHeight = 0;
+let followChat = true;
+const screen = $("screen");
+const composer = $("composer");
+const promptField = $("prompt");
+
 function resizePrompt() {
-    const field = $("prompt");
-    if ($("composer").hidden) return;
-    field.style.height = "auto";
-    field.style.height = Math.min(112, field.scrollHeight) + "px";
-    $("send").disabled = !backendRequest && !field.value.trim();
+    $("send").disabled = !backendRequest && !promptField.value.trim();
+    if (composer.hidden || promptFrame) return;
+    promptFrame = requestAnimationFrame(() => {
+        promptFrame = 0;
+        if (composer.hidden) return;
+        const previousTop = promptField.scrollTop;
+        const atEnd = document.activeElement === promptField &&
+            promptField.selectionEnd === promptField.value.length;
+        const limit = visibleHeight < 300 ? 69 : 112;
+        promptField.style.height = "auto";
+        promptField.style.height = Math.min(limit,promptField.scrollHeight) + "px";
+        promptField.scrollTop = atEnd ? promptField.scrollHeight : previousTop;
+    });
 }
-$("prompt").oninput = () => {
-    state.draft = $("prompt").value;
+
+function updateViewport() {
+    if (viewportFrame) return;
+    viewportFrame = requestAnimationFrame(() => {
+        viewportFrame = 0;
+        const focused = document.activeElement;
+        const viewport = window.visualViewport;
+        const height = Math.floor(viewport && Math.abs(viewport.scale - 1) < .02
+            ? Math.min(window.innerHeight, viewport.height) : window.innerHeight);
+        const changed = height > 0 && height !== visibleHeight;
+        const editing = focused?.matches("input,textarea,[contenteditable=true]") ?? false;
+        document.body.classList.toggle("is-editing",editing);
+        if (!changed) return;
+        visibleHeight = height;
+        document.body.style.setProperty("--app-height", height + "px");
+        document.body.style.setProperty("--prompt-height", (height < 300 ? 69 : 112) + "px");
+        document.body.classList.toggle("viewport-compact",height < 540);
+        document.body.classList.toggle("viewport-cramped",height < 300);
+        resizePrompt();
+        if (dialog.open && editing && dialog.contains(focused)) {
+            focused.scrollIntoView({block:"nearest",inline:"nearest"});
+        }
+        if (route === "Chat" && messages().length && followChat) screen.scrollTop = screen.scrollHeight;
+    });
+}
+window.addEventListener("resize", updateViewport, {passive:true});
+window.visualViewport?.addEventListener("resize",updateViewport,{passive:true});
+document.addEventListener("focusin",updateViewport);
+document.addEventListener("focusout",updateViewport);
+screen.addEventListener("scroll", () => {
+    if (route === "Chat") followChat = screen.scrollHeight - screen.clientHeight - screen.scrollTop < 64;
+}, {passive:true});
+promptField.oninput = () => {
+    state.draft = promptField.value;
     resizePrompt();
     scheduleSave();
 };
-$("prompt").onkeydown=event=>{if(event.key==="Enter"&&event.ctrlKey){event.preventDefault();submit();}};
-window.codexBack=()=>{if(dialog.open){close();return true;}if(route!=="Chat"){selectRoute("Chat");return true;}return false;};
+promptField.onkeydown = event => {
+    if (event.key === "Enter" && event.ctrlKey && !event.isComposing) {
+        event.preventDefault();
+        submit();
+    }
+};
+window.codexBack = () => {
+    if (dialog.open) { close(); return true; }
+    if (document.activeElement?.matches("input,textarea,[contenteditable=true]")) {
+        document.activeElement.blur();
+        return true;
+    }
+    if (route !== "Chat") { selectRoute("Chat"); return true; }
+    return false;
+};
 render();
+updateViewport();

@@ -2,10 +2,18 @@ package dev.codex.mobile;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.os.Build;
 import android.net.Uri;
 import android.os.Bundle;
 import android.speech.RecognizerIntent;
+import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.webkit.*;
 import org.json.JSONObject;
 import java.io.*;
@@ -13,14 +21,18 @@ import java.util.*;
 
 public final class MainActivity extends Activity {
     private static final String HOST = "codex.local";
+    private static final int SURFACE = 0xff131311;
+    private FrameLayout content;
     private WebView web;
     private WebView preview;
     private String pendingExport;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        configureWindow();
         web = new WebView(this);
-        web.setBackgroundColor(0xff131311);
+        web.setBackgroundColor(SURFACE);
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
@@ -50,16 +62,56 @@ public final class MainActivity extends Activity {
                 }
             }
         });
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
-            web.setOnApplyWindowInsetsListener((view, insets) -> {
-                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+        showContent(web);
+        web.loadUrl("https://" + HOST + "/");
+    }
+
+    @SuppressWarnings("deprecation")
+    private void configureWindow() {
+        Window window = getWindow();
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        content = new FrameLayout(this);
+        content.setBackgroundColor(SURFACE);
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+            window.setStatusBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+
+            // Inset the container so WebView receives the actual available viewport.
+            content.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+                Insets safeArea = windowInsets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                                | WindowInsets.Type.ime());
+                if (view.getPaddingLeft() != safeArea.left || view.getPaddingTop() != safeArea.top
+                        || view.getPaddingRight() != safeArea.right || view.getPaddingBottom() != safeArea.bottom) {
+                    view.setPadding(safeArea.left, safeArea.top, safeArea.right, safeArea.bottom);
+                }
                 return WindowInsets.CONSUMED;
             });
-            getWindow().setDecorFitsSystemWindows(false);
+        } else {
+            window.setStatusBarColor(SURFACE);
+            window.setNavigationBarColor(SURFACE);
+            window.getDecorView().setSystemUiVisibility(0);
         }
-        setContentView(web);
-        web.loadUrl("https://" + HOST + "/");
+        setContentView(content);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                controller.show(WindowInsets.Type.systemBars());
+            }
+        }
+        content.requestApplyInsets();
+    }
+
+    private void showContent(View view) {
+        content.removeAllViews();
+        content.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        content.requestApplyInsets();
     }
 
     private static boolean isLocal(Uri url) {
@@ -72,14 +124,26 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (preview != null) {
-            preview.destroy();
+            WebView previousPreview = preview;
             preview = null;
-            setContentView(web);
+            showContent(web);
+            ((android.view.ViewGroup) previousPreview.getParent()).removeView(previousPreview);
+            previousPreview.destroy();
             return;
         }
         web.evaluateJavascript("window.codexBack()", result -> {
             if ("false".equals(result)) finish();
         });
+    }
+
+    @Override protected void onDestroy() {
+        if (content != null) content.removeAllViews();
+        if (preview != null) {
+            ((android.view.ViewGroup) preview.getParent()).removeView(preview);
+            preview.destroy();
+        }
+        if (web != null) web.destroy();
+        super.onDestroy();
     }
 
     private final class Device {
@@ -125,20 +189,13 @@ public final class MainActivity extends Activity {
                 });
                 android.widget.LinearLayout layout = new android.widget.LinearLayout(MainActivity.this);
                 layout.setOrientation(android.widget.LinearLayout.VERTICAL);
-                layout.setBackgroundColor(0xff131311);
+                layout.setBackgroundColor(SURFACE);
                 android.widget.Button back = new android.widget.Button(MainActivity.this);
                 back.setText("Back to Codex AI");
                 back.setOnClickListener(view -> onBackPressed());
                 layout.addView(back);
                 layout.addView(preview, new android.widget.LinearLayout.LayoutParams(-1, 0, 1));
-                if (android.os.Build.VERSION.SDK_INT >= 30) {
-                    layout.setOnApplyWindowInsetsListener((view, insets) -> {
-                        android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
-                        view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                        return WindowInsets.CONSUMED;
-                    });
-                }
-                setContentView(layout);
+                showContent(layout);
                 String policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'\">";
                 String encoded = android.util.Base64.encodeToString((policy + html).getBytes(java.nio.charset.StandardCharsets.UTF_8), 2);
                 preview.loadData(encoded, "text/html", "base64");

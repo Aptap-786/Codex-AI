@@ -26,7 +26,7 @@
 body {
     margin: 0;
     height: 100vh;
-    height: 100dvh;
+    height: var(--app-height, 100dvh);
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -140,7 +140,7 @@ small, .muted { color: var(--muted); font-size: 13px; }
     background: #24211c;
     box-shadow: 0 6px 28px #08060555, inset 0 1px #ffffff0b;
     padding: 7px;
-    transition: border-color 190ms, box-shadow 190ms;
+    transition: border-color 140ms;
 }
 .compose:focus-within { border-color: #b08261; box-shadow: 0 0 0 3px #e6ad8524; }
 .compose textarea {
@@ -151,7 +151,7 @@ small, .muted { color: var(--muted); font-size: 13px; }
     resize: none;
     padding: 9px 10px;
     min-height: 41px;
-    max-height: 112px;
+    max-height: var(--prompt-height, 112px);
     line-height: 1.42;
 }
 .compose textarea:focus-visible { outline: none; }
@@ -186,9 +186,10 @@ dialog {
     margin: auto auto 0;
     width: min(100%, 650px);
     max-width: 100%;
-    max-height: 88%;
+    max-height: min(88vh, var(--app-height, 88vh));
     border-radius: 24px 24px 0 0;
     overflow: auto;
+    scroll-padding-block: 12px;
     overscroll-behavior: contain;
     box-shadow: 0 -14px 60px #0102075e;
 }
@@ -239,7 +240,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .topline { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .topline h1 { margin: 0; }
 .topline button { flex: none; }
-.view-enter { animation: reveal 185ms var(--ease) both; }
+.view-enter { animation: reveal 145ms var(--ease) both; }
+.viewport-compact .view-enter { animation: none; }
 .pending::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--blue); animation: breathe 1400ms ease-in-out infinite alternate; }
 .terminal-heading { display: flex; align-items: center; gap: 7px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 .terminal-heading svg { width: 17px; height: 17px; }
@@ -261,6 +263,25 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
     .hero h1 br { display: none; }
     .workspace-feature { min-height: 70px; }
 }
+/* Compact layouts are based on the visible viewport, including when an IME overlays it. */
+.viewport-compact header { min-height: 48px; padding-block: 0; }
+.viewport-compact .home-intro { padding: 15px 0 12px; }
+.viewport-compact .hero h1 { font-size: 30px; }
+.viewport-compact .hero h1 br { display: none; }
+.viewport-compact .workspace-feature { min-height: 70px; }
+.viewport-compact main { padding-block: 10px 8px; }
+.viewport-compact #composer { padding-block: 3px 6px; }
+.viewport-compact .compose { padding: 4px; }
+.viewport-compact .context { margin-bottom: 1px; }
+.viewport-compact #projectbar { padding-block: 0; }
+.viewport-compact #projectbar button { min-height: 48px; }
+.viewport-compact #projectbar svg { display: none; }
+.viewport-cramped.is-editing header { display: none; }
+.viewport-cramped.is-editing #projectbar,
+.viewport-cramped.is-editing #composer .context,
+.viewport-cramped.is-editing #filetab { display: none; }
+.viewport-cramped.is-editing main { padding-block: 4px; }
+
 @media (prefers-reduced-motion: reduce) {
     button, .compose { transition: none; }
     .view-enter, dialog[open], dialog[open]::backdrop, #toast, .pending::before { animation: none !important; }
