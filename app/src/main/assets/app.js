@@ -29,6 +29,17 @@ function readState() {
     return {projects:[{name:"Fieldnotes",files:{...initialFiles},instructions:"",threads:[[]],thread:0}], active:0, draft:"", effort:"Medium", layout:"Software engineering", font:14};
 }
 const state = readState();
+const includedEndpoint = document.querySelector('meta[name="codex-backend"]').content;
+if (state.endpoint === undefined && includedEndpoint) state.endpoint = includedEndpoint;
+
+function parseEndpoint(value) {
+    const url = new URL(value.trim());
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
+        throw Error("Enter an HTTPS backend URL without credentials, query parameters or a fragment.");
+    }
+    return url.href.replace(/\/+$/, "");
+}
+
 const project = () => state.projects[state.active];
 const messages = () => project().threads[project().thread];
 let saveTimer;
@@ -153,7 +164,7 @@ function render() {
     $("screen").hidden = route === "Editor";
     $("projectChip").innerHTML = icon("folder")+' <span>'+escapeHtml(project().name)+'</span><span aria-hidden="true">⌄</span>';
     $("modelChip").innerHTML = '<span class="status-dot" aria-hidden="true"></span><span>'+
-        (state.endpoint ? "Cloud AI" : "Local mode")+'</span><span aria-hidden="true">⌄</span>';
+        (state.backendToken ? "Cloud AI" : state.endpoint ? "Sign in to AI" : "Local mode")+'</span><span aria-hidden="true">⌄</span>';
     $("attachments").textContent = attachment ? attachment.name : "";
     $("send").innerHTML = backendRequest ? "■" : icon("send");
     $("send").setAttribute("aria-label", backendRequest ? "Stop response" : "Send message");
@@ -369,6 +380,10 @@ function proposeExample() {
 async function submit() {
     if (backendRequest) { backendRequest.abort(); return; }
     const prompt=$("prompt").value.trim();if(!prompt)return;
+    if (state.endpoint && !state.backendToken) {
+        accountSheet();
+        return;
+    }
     $("prompt").value="";state.draft="";
     const entry={prompt:prompt+(attachment?"\nAttachment: "+attachment.name:""),reply:""};attachment=null;
     const activeProject=project(); messages().push(entry);
@@ -382,6 +397,12 @@ async function submit() {
     const request=new AbortController(); backendRequest=request;entry.reply="Waiting for the AI backend…";render();
     try {
         const response=await fetch(state.endpoint+"/chat",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+(state.backendToken||"")},body:JSON.stringify({prompt,effort:state.effort,instructions:activeProject.instructions,files:activeProject.files}),signal:request.signal});
+        if (response.status === 401) {
+            delete state.backendToken;
+            delete state.account;
+            throw Error("Your AI session expired. Sign in with Google and try again.");
+        }
+        if (response.status === 503) throw Error("The backend's Google Cloud configuration is incomplete.");
         if(!response.ok) throw Error("Backend returned HTTP "+response.status);
         const data=await response.json();
         if(typeof data.reply!=="string") throw Error("Invalid backend response.");
@@ -416,13 +437,14 @@ function menu() {
 }
 let signIn;
 async function googleSignIn() {
-    if (!state.endpoint) { notice("Save your hosted backend URL first."); return; }
+    if (!state.endpoint) { backendSheet(); return; }
     if (signIn) { notice("A sign-in is already in progress."); return; }
     const endpoint = state.endpoint;
     const request = new AbortController();
     signIn = request;
     try {
         const start = await fetch(endpoint+"/auth/start",{method:"POST",signal:request.signal});
+        if (start.status === 503) throw Error("The backend operator needs to configure Google OAuth.");
         if (!start.ok) throw Error("Google sign-in is unavailable on this backend.");
         const {url,state:loginState,proof} = await start.json();
         const target = new URL(url);
@@ -448,6 +470,22 @@ function signOut() {
     signIn?.abort();
     if(state.endpoint && state.backendToken) fetch(state.endpoint+"/auth/revoke",{method:"POST",headers:{"Authorization":"Bearer "+state.backendToken}}).catch(()=>{});
     delete state.backendToken;delete state.account;persist();settings();render();
+}
+function accountSheet() {
+    const description = state.endpoint
+        ? "Your Google account signs you into Codex AI. This workspace uses the operator’s Google Cloud project for model requests."
+        : "Google sign-in needs a hosted Codex AI backend. Connect your workspace to get started.";
+    sheet("AI account", '<p>'+description+'</p>'+
+        (state.backendToken ? '<p class="muted">'+escapeHtml(state.account || "Private backend session")+'</p>'+
+            button("Sign out","signout") : button(state.endpoint ? "Continue with Google" : "Connect backend",
+                state.endpoint ? "google" : "backend",true))+
+        '<div class="list">'+row("Backend settings","backend","cloud")+'</div>');
+}
+function backendSheet() {
+    sheet("AI backend",form("Save connection",input("HTTPS backend URL","endpoint",state.endpoint)+
+        '<p class="muted">After saving your backend URL, sign in with Google. Your backend manages model credentials.</p>',"backend")+
+        '<details><summary>Private backend access</summary>'+
+        form("Save private token",input("Private connection token","token","","password"),"backend-token")+'</details>');
 }
 function settings() {
     sheet("Settings",'<div class="list">'+row("AI backend","backend","cloud",state.endpoint?"Configured":"Local workspace")+(state.account?row("Sign out","signout","close",state.account):row("Continue with Google","google","cloud"))+row("Appearance & editor","appearance","gear")+row("Project instructions","instructions","file")+row("Export ZIP","export","folder")+row("Keyboard & voice","keyboard","mic")+'</div>');
@@ -483,12 +521,12 @@ function act(action) {
     case "mention":sheet("Mention a file",'<div class="list">'+Object.keys(project().files).map(path=>row(path,"insert:"+encodeURIComponent(path),"file")).join("")+'</div>');break;
     case "insert":close();$("prompt").value+=" @"+decodeURIComponent(arg)+" ";$("prompt").oninput();setTimeout(() => $("prompt").focus(), reduceMotion.matches ? 0 : 155);break;
     case "mic":close();if(device)device.dictate();else notice("Dictation is available in the Android app.");break;
-    case "models":sheet("Model & effort",form("Done",'<p class="muted">'+(state.endpoint?"The backend selects the available model.":"Local mode uses the bundled project sample.")+'</p><label>Thinking effort<select name="effort">'+["Low","Medium","High","Extra high"].map(value=>'<option '+(state.effort===value?"selected":"")+'>'+value+'</option>').join("")+'</select></label>',"models")+'<div class="list">'+row("Usage","usage","clock")+row("Connect AI backend","backend","cloud")+'</div>');break;
+    case "models":if(!state.backendToken){accountSheet();break;}sheet("Model & effort",form("Done",'<p class="muted">'+(state.endpoint?"The backend selects the available model.":"Local mode uses the bundled project sample.")+'</p><label>Thinking effort<select name="effort">'+["Low","Medium","High","Extra high"].map(value=>'<option '+(state.effort===value?"selected":"")+'>'+value+'</option>').join("")+'</select></label>',"models")+'<div class="list">'+row("Usage","usage","clock")+row("Connect AI backend","backend","cloud")+'</div>');break;
     case "usage":sheet("Usage",'<div class="card"><p>Local Python does not use a model allowance.</p><p class="muted">Cloud quotas and reset times are managed by your backend provider.</p></div>');break;
     case "settings":settings();break;
     case "google":googleSignIn();break;
     case "signout":signOut();break;
-    case "backend":sheet("AI backend",form("Save connection",input("HTTPS backend URL","endpoint",state.endpoint)+input("Connection token (optional)","token","","password")+'<p class="muted">Save the hosted Codex AI URL, then continue with Google in Settings. A private connection token is optional.</p>',"backend"));break;
+    case "backend":backendSheet();break;
     case "appearance":sheet("Appearance & editor",form("Save preferences",'<label>Layout<select name="layout"><option>Software engineering</option><option '+(state.layout==="Knowledge work"?"selected":"")+'>Knowledge work</option></select></label>'+input("Code size","font",state.font,"number"),"appearance"));break;
     case "instructions":sheet("Project instructions",form("Save instructions",'<label>Instructions<textarea class="field" name="instructions">'+escapeHtml(project().instructions)+'</textarea></label>',"instructions"));break;
     case "keyboard":sheet("Keyboard & voice",'<p>Use the editor toolbar for Tab, arrows and braces. Press Ctrl+Enter to send a message with a physical keyboard.</p>'+button("Dictate","mic"));break;
@@ -542,14 +580,32 @@ dialog.addEventListener("submit",event=>{
     }
     case "models":state.effort=data.get("effort");break;
     case "backend":{
-        const endpoint=data.get("endpoint").trim().replace(/\/$/,"");
-        try{if(endpoint && new URL(endpoint).protocol!=="https:")throw Error();}catch{notice("Use an HTTPS backend URL.");return;}
-        if(state.endpoint!==endpoint) {
-            signIn?.abort();delete state.account;delete state.backendToken;
+        const value = data.get("endpoint").trim();
+        let endpoint = "";
+        try { if (value) endpoint = parseEndpoint(value); }
+        catch (error) { notice(error.message); return; }
+        if (state.endpoint !== endpoint) {
+            signIn?.abort();
+            delete state.account;
+            delete state.backendToken;
         }
-        state.endpoint=endpoint;
-        if(data.get("token"))state.backendToken=data.get("token");
-        break;
+        state.endpoint = endpoint;
+        persist();
+        render();
+        accountSheet();
+        return;
+    }
+    case "backend-token": {
+        if (!state.endpoint) { notice("Save the backend URL first."); return; }
+        const token = data.get("token").trim();
+        if (!token) { notice("Enter the private backend token."); return; }
+        signIn?.abort();
+        delete state.account;
+        state.backendToken = token;
+        persist();
+        render();
+        accountSheet();
+        return;
     }
     case "appearance":state.layout=data.get("layout");state.font=Math.min(26,Math.max(11,Number(data.get("font"))||14));editor?.updateOptions({fontSize:state.font});break;
     case "instructions":project().instructions=data.get("instructions");break;
