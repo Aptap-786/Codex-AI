@@ -1,5 +1,7 @@
 # Codex AI for Android
 
+[Download the signed v0.3.0 APK](https://raw.githubusercontent.com/Aptap-786/Codex-AI/main/dist/v0.3.0/Codex-AI.apk) for Android 8.0 and later.
+
 The APK bundles a phone-first chat and project workspace in an Android Activity. The launcher artwork was generated for this app. Project files and conversations save locally.
 
 ## Try the sample workflow
